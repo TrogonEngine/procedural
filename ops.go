@@ -6,7 +6,8 @@ const maxPoints = 1 << 20
 
 // Scatter puts at most one point in each spacing-sized cell of the area,
 // on its floor. Cells align to world multiples of spacing, so overlapping
-// areas with the same node path agree on the shared points.
+// areas with the same node path agree on the shared points. Inside a
+// window it scatters only the part of the area that the window covers.
 var Scatter = Op{
 	Name: "scatter",
 	In:   []Pin{{"area", Bounds}, {"spacing", Scalar}},
@@ -17,7 +18,19 @@ var Scatter = Op{
 		if step < 1 || step > maxPoints {
 			return Value{}, fmt.Errorf("spacing %d outside 1..%d", step, maxPoints)
 		}
-		if cw, cd := w/step+2, d/step+2; w <= 0 || d <= 0 || cw > maxPoints || cw*cd > maxPoints {
+		if w <= 0 || d <= 0 {
+			return Value{}, fmt.Errorf("empty or oversized area")
+		}
+		if win, ok := c.Window(); ok {
+			for _, a := range []int{0, 2} {
+				b.Min[a], b.Max[a] = max(b.Min[a], win.Min[a]), min(b.Max[a], win.Max[a])
+			}
+			w, d = int64(b.Max[0])-int64(b.Min[0]), int64(b.Max[2])-int64(b.Min[2])
+			if w <= 0 || d <= 0 {
+				return Value{Type: Points}, nil
+			}
+		}
+		if cw, cd := w/step+2, d/step+2; cw > maxPoints || cw*cd > maxPoints {
 			return Value{}, fmt.Errorf("empty or oversized area")
 		}
 		var pts []Point
@@ -73,7 +86,7 @@ var Exclude = Op{
 		b := in[1].Box
 		var pts []Point
 		for _, p := range in[0].Points {
-			if p.X < b.Min[0] || p.X >= b.Max[0] || p.Z < b.Min[2] || p.Z >= b.Max[2] {
+			if !inside(p.X, p.Z, b) {
 				pts = append(pts, p)
 			}
 		}

@@ -6,6 +6,8 @@ Generate integer fields on an X/Z grid. [Trogon Worlds](https://github.com/Trogo
 
 [Lay out points and instances](layout_example_test.go) with `procedural.CompileLayout`. Pins carry scalars, bounds, points or instances. A forest and a bookshelf share the `Scatter`, `Thin` and `Exclude` ops through one subgraph. The compiler names both nodes of an incompatible connection and the node IDs of every cycle, including subgraphs that call each other.
 
+[Regenerate by cell](cells_test.go) with `Plan.Cells`. Each cell is evaluated on its own, with every call seeing the cell grown by the `Reach` its consumers declare, so worker count and cell order cannot change the result. `Set` replaces a constant and dirties only the cells it reaches; `Update` evaluates them in parallel and keeps the previous result whole if it fails or is cancelled.
+
 Go 1.27.1 · `GOWORK=off CGO_ENABLED=0 go test ./...`
 
 ## Releases
