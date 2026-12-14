@@ -63,11 +63,18 @@ type Pin struct {
 
 // Op is a reusable node kind. Eval receives one value per pin, in order,
 // and must return a value of type Out.
+//
+// Cells evaluates ops one window at a time. An output point may depend
+// only on input points at most Reach units away on X and Z, and changing
+// a bounds input from A to B may change only the output inside A or B,
+// grown by Reach. Ops that turn points or instances into a scalar or
+// bounds cannot be split into cells.
 type Op struct {
-	Name string
-	In   []Pin
-	Out  Type
-	Eval func(Context, []Value) (Value, error)
+	Name  string
+	In    []Pin
+	Out   Type
+	Reach int32
+	Eval  func(Context, []Value) (Value, error)
 }
 
 // Call places an op or a subgraph under a stable ID. Inputs name other
@@ -99,12 +106,18 @@ type Layout struct {
 
 // Context scopes random streams to a node path such as "forest/spread/grid".
 type Context struct {
-	Seed uint64
-	node string
+	Seed     uint64
+	node     string
+	window   Box
+	windowed bool
 }
 
 // Node is the full path of the evaluated call.
 func (c Context) Node() string { return c.node }
+
+// Window is the X/Z area whose output is kept when Cells evaluates the
+// call. Points outside it are dropped, so ops may skip them.
+func (c Context) Window() (Box, bool) { return c.window, c.windowed }
 
 // RandomAt uses absolute coordinates so overlapping areas agree.
 func (c Context) RandomAt(x, z int32, channel uint32) uint64 {
@@ -155,7 +168,7 @@ func CompileLayout(l Layout) (*Plan, error) {
 	c := &compiler{ops: map[string]*Op{}, subs: map[string]*Subgraph{}}
 	for i := range l.Ops {
 		op := &l.Ops[i]
-		if op.Name == "" || op.Eval == nil || !op.Out.valid() {
+		if op.Name == "" || op.Eval == nil || !op.Out.valid() || op.Reach < 0 {
 			return nil, fmt.Errorf("invalid op %q", op.Name)
 		}
 		if err := checkPins(op.Name, op.In); err != nil {
@@ -354,32 +367,82 @@ func (c *compiler) check(id string, pins []Pin, ins []int) error {
 
 // Run evaluates the plan once. Values follow Layout.Outputs. Discard them on error.
 func (p *Plan) Run(ctx context.Context, seed uint64) ([]Value, error) {
+	return p.eval(ctx, seed, nil, nil)
+}
+
+// eval runs the plan with consts in place of constant values when given,
+// keeping only the points inside windows[i] for step i when given.
+func (p *Plan) eval(ctx context.Context, seed uint64, consts []Value, windows []Box) ([]Value, error) {
 	vals := make([]Value, len(p.steps))
 	var args []Value
 	for i, st := range p.steps {
 		if err := ctx.Err(); err != nil {
 			return nil, err
 		}
+		c := Context{Seed: seed, node: st.id}
+		if windows != nil {
+			c.window, c.windowed = windows[i], true
+		}
 		if st.op == nil {
 			vals[i] = st.value
-			continue
+			if consts != nil {
+				vals[i] = consts[i]
+			}
+		} else {
+			args = args[:0]
+			for _, in := range st.inputs {
+				args = append(args, vals[in])
+			}
+			v, err := st.op.Eval(c, args[:len(args):len(args)])
+			if err != nil {
+				return nil, fmt.Errorf("node %q: %w", st.id, err)
+			}
+			if v.Type != st.out {
+				return nil, fmt.Errorf("node %q returned %s, want %s", st.id, v.Type, st.out)
+			}
+			vals[i] = v
 		}
-		args = args[:0]
-		for _, in := range st.inputs {
-			args = append(args, vals[in])
+		if c.windowed {
+			vals[i] = clip(vals[i], c.window)
 		}
-		v, err := st.op.Eval(Context{Seed: seed, node: st.id}, args[:len(args):len(args)])
-		if err != nil {
-			return nil, fmt.Errorf("node %q: %w", st.id, err)
-		}
-		if v.Type != st.out {
-			return nil, fmt.Errorf("node %q returned %s, want %s", st.id, v.Type, st.out)
-		}
-		vals[i] = v
 	}
 	out := make([]Value, len(p.outputs))
 	for i, slot := range p.outputs {
 		out[i] = vals[slot]
 	}
 	return out, nil
+}
+
+func inside(x, z int32, b Box) bool {
+	return x >= b.Min[0] && x < b.Max[0] && z >= b.Min[2] && z < b.Max[2]
+}
+
+// clip drops points and instances outside the window without touching
+// slices that other nodes may share.
+func clip(v Value, w Box) Value {
+	switch v.Type {
+	case Points:
+		if !slices.ContainsFunc(v.Points, func(p Point) bool { return !inside(p.X, p.Z, w) }) {
+			return v
+		}
+		var keep []Point
+		for _, p := range v.Points {
+			if inside(p.X, p.Z, w) {
+				keep = append(keep, p)
+			}
+		}
+		v.Points = keep
+	case Instances:
+		if !slices.ContainsFunc(v.Instances, func(p Instance) bool { return !inside(p.X, p.Z, w) }) {
+			return v
+		}
+		var keep []Instance
+		for _, p := range v.Instances {
+			if inside(p.X, p.Z, w) {
+				keep = append(keep, p)
+			}
+		}
+		v.Instances = keep
+	}
+	return v
 }
