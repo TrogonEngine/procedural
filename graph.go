@@ -1,5 +1,7 @@
-// Package procedural evaluates procedural scalar fields on an integer X/Z grid.
-// Each node is a pure function of world coordinates, a seed and its inputs.
+// Package procedural evaluates seeded procedural graphs. Graph computes
+// integer fields on an X/Z grid; Plan computes typed spatial data such as
+// points and instances from reusable ops and subgraphs. Each node is a pure
+// function of a seed, its node ID and its inputs.
 package procedural
 
 import (
@@ -18,14 +20,18 @@ type Sample struct {
 
 // RandomAt uses absolute coordinates so partitioning the grid cannot reseed it.
 func (s Sample) RandomAt(x, z int32, channel uint32) uint64 {
+	return random(s.Seed, s.node, x, z, channel)
+}
+
+func random(seed uint64, node string, x, z int32, channel uint32) uint64 {
 	var b [20]byte
-	binary.LittleEndian.PutUint64(b[:], s.Seed)
+	binary.LittleEndian.PutUint64(b[:], seed)
 	binary.LittleEndian.PutUint32(b[8:], uint32(x))
 	binary.LittleEndian.PutUint32(b[12:], uint32(z))
 	binary.LittleEndian.PutUint32(b[16:], channel)
 	h := sha256.New()
 	h.Write(b[:])
-	h.Write([]byte(s.node))
+	h.Write([]byte(node))
 	var digest [32]byte
 	return binary.LittleEndian.Uint64(h.Sum(digest[:0]))
 }

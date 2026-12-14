@@ -4,6 +4,8 @@ Generate integer fields on an X/Z grid. [Trogon Worlds](https://github.com/Trogo
 
 [Compile a graph](example_test.go) with `procedural.Compile`, then call `Walk` with a seed and a half-open region. Keep node IDs stable for repeatable random samples. Use pure evaluators and copy values you keep after the callback.
 
+[Lay out points and instances](layout_example_test.go) with `procedural.CompileLayout`. Pins carry scalars, bounds, points or instances. A forest and a bookshelf share the `Scatter`, `Thin` and `Exclude` ops through one subgraph. The compiler names both nodes of an incompatible connection and the node IDs of every cycle, including subgraphs that call each other.
+
 Go 1.27.1 · `GOWORK=off CGO_ENABLED=0 go test ./...`
 
 ## Releases
