@@ -89,3 +89,10 @@ func TestStopAndBudget(t *testing.T) {
 		t.Fatal(err)
 	}
 }
+
+func TestGridAndLayoutShareStreams(t *testing.T) {
+	a, b := Sample{Seed: 3, node: "n"}.RandomAt(-2, 5, 1), Context{Seed: 3, node: "n"}.RandomAt(-2, 5, 1)
+	if a != b || a == (Sample{Seed: 3, node: "m"}).RandomAt(-2, 5, 1) {
+		t.Fatal(a, b)
+	}
+}
