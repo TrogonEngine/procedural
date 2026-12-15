@@ -1,5 +1,13 @@
 # Changelog
 
+## v0.1.0-alpha.3 - 2026-12-15
+
+### Changed
+
+- docs: license the module under MIT ([#5](https://github.com/TrogonEngine/procedural/pull/5))
+
+[Full comparison](https://github.com/TrogonEngine/procedural/compare/v0.1.0-alpha.2...v0.1.0-alpha.3)
+
 ## v0.1.0-alpha.2 - 2026-12-14
 
 ### Added
