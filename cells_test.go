@@ -6,6 +6,7 @@ import (
 	"crypto/sha256"
 	"errors"
 	"fmt"
+	"math"
 	"math/rand/v2"
 	"reflect"
 	"slices"
@@ -95,6 +96,54 @@ func TestCellsMatchTheWholeRunInAnySchedule(t *testing.T) {
 				t.Fatalf("%d workers: %s, want %s", workers, got, want)
 			}
 		}
+	}
+}
+
+func TestCellsKeepSharedOutputsInsideTheirOwnCell(t *testing.T) {
+	l := crowded(6)
+	l.Outputs = []string{"trees", "forest"}
+	c := cells(t, l, 4)
+	got, want := c.Result(), run(t, l, 7)
+	if len(got[0].Points) != len(want[0].Points) || !reflect.DeepEqual(sorted(got[1].Instances), sorted(want[1].Instances)) {
+		t.Fatalf("got %d points and %d trees, want %d and %d", len(got[0].Points), len(got[1].Instances), len(want[0].Points), len(want[1].Instances))
+	}
+	for _, cell := range every() {
+		for _, p := range c.At(cell)[0].Points {
+			if p.X < cell.X*16 || p.X >= (cell.X+1)*16 || p.Z < cell.Z*16 || p.Z >= (cell.Z+1)*16 {
+				t.Fatalf("cell %v includes neighbour's point %v", cell, p)
+			}
+		}
+	}
+}
+
+func TestEditJustOutsideRegionReachesEdgeCell(t *testing.T) {
+	shift := Op{Name: "shift", In: []Pin{{"points", Points}}, Out: Points, Reach: 1,
+		Eval: func(_ Context, in []Value) (Value, error) {
+			out := Value{Type: Points}
+			for _, p := range in[0].Points {
+				p.X++
+				out.Points = append(out.Points, p)
+			}
+			return out, nil
+		}}
+	l := Layout{
+		Ops: []Op{shift},
+		Nodes: []Call{
+			{ID: "raw", Value: Value{Type: Points, Points: []Point{{X: -65, Z: 8}}}},
+			{ID: "shifted", Op: "shift", Inputs: []string{"raw"}},
+		},
+		Outputs: []string{"shifted"},
+	}
+	c := cells(t, l, 2)
+	if got := c.Result()[0].Points; !slices.Equal(got, []Point{{X: -64, Z: 8}}) {
+		t.Fatalf("initial points %v", got)
+	}
+	if err := c.Set("raw", Value{Type: Points}); err != nil {
+		t.Fatal(err)
+	}
+	done, err := c.Update(t.Context(), 2)
+	if err != nil || !slices.Equal(done, []Cell{{X: -4, Z: 0}}) || len(c.Result()[0].Points) != 0 {
+		t.Fatalf("updated %v, remaining points %v, err %v", done, c.Result()[0].Points, err)
 	}
 }
 
@@ -217,6 +266,11 @@ func TestCellsRejectsWhatItCannotSplit(t *testing.T) {
 	c, err := ok.Cells(1, 16, region)
 	if err != nil {
 		t.Fatal(err)
+	}
+	// Use the unsplittable plan so skipping the size check cannot allocate the whole grid.
+	huge := Box{Min: [3]int32{math.MinInt32, 0, math.MinInt32}, Max: [3]int32{math.MaxInt32, 1, math.MaxInt32}}
+	if _, err := p.Cells(1, 1, huge); err == nil || !strings.Contains(err.Error(), "more than 65536") {
+		t.Fatalf("expected cell limit error, got %v", err)
 	}
 	for _, tc := range []struct {
 		err  error

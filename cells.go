@@ -40,7 +40,7 @@ type Cells struct {
 }
 
 // Cells covers every cell of the given size that overlaps the X/Z area of
-// region. All cells start dirty; call Update to evaluate them.
+// region, up to 65,536 cells. All cells start dirty; call Update to evaluate them.
 func (p *Plan) Cells(seed uint64, size int32, region Box) (*Cells, error) {
 	if size < 1 {
 		return nil, fmt.Errorf("cell size %d below 1", size)
@@ -58,7 +58,10 @@ func (p *Plan) Cells(seed uint64, size int32, region Box) (*Cells, error) {
 		done:   map[Cell][]Value{},
 		dirty:  map[Cell]bool{},
 	}
-	if n := (int64(c.max.X) - int64(c.min.X) + 1) * (int64(c.max.Z) - int64(c.min.Z) + 1); n > maxCells {
+	// Each span fits in 32 unsigned bits, but their product can exceed MaxInt64.
+	width := uint64(int64(c.max.X) - int64(c.min.X) + 1)
+	depth := uint64(int64(c.max.Z) - int64(c.min.Z) + 1)
+	if n := width * depth; n > maxCells {
 		return nil, fmt.Errorf("%d cells, more than %d", n, maxCells)
 	}
 	for i := len(p.steps) - 1; i >= 0; i-- {
@@ -108,20 +111,34 @@ func (c *Cells) affected(i int, old, v Value) map[Cell]bool {
 	}
 	sets := make([]*area, len(c.plan.steps))
 	first := &area{cells: map[Cell]bool{}}
+	out := map[Cell]bool{}
+	add := func(x0, z0, x1, z1 int32) {
+		x, z := floorDiv(int64(x0), c.size), floorDiv(int64(z0), c.size)
+		u, v := floorDiv(int64(x1), c.size), floorDiv(int64(z1), c.size)
+		if x <= int64(c.max.X) && u >= int64(c.min.X) && z <= int64(c.max.Z) && v >= int64(c.min.Z) {
+			c.mark(first.cells, x, z, u, v)
+			return
+		}
+		// Edits outside the grid have no cell to propagate from. Mark
+		// the edge cells whose input windows include the edit directly.
+		r := c.need[i]
+		c.mark(out, floorDiv(int64(x0)-r, c.size), floorDiv(int64(z0)-r, c.size),
+			floorDiv(int64(x1)+r, c.size), floorDiv(int64(z1)+r, c.size))
+	}
 	switch v.Type {
 	case Bounds:
 		for _, b := range []Box{old.Box, v.Box} {
 			if b.Min[0] < b.Max[0] && b.Min[2] < b.Max[2] {
-				c.add(first.cells, b.Min[0], b.Min[2], b.Max[0]-1, b.Max[2]-1)
+				add(b.Min[0], b.Min[2], b.Max[0]-1, b.Max[2]-1)
 			}
 		}
 	case Points:
 		for _, p := range slices.Concat(old.Points, v.Points) {
-			c.add(first.cells, p.X, p.Z, p.X, p.Z)
+			add(p.X, p.Z, p.X, p.Z)
 		}
 	case Instances:
 		for _, p := range slices.Concat(old.Instances, v.Instances) {
-			c.add(first.cells, p.X, p.Z, p.X, p.Z)
+			add(p.X, p.Z, p.X, p.Z)
 		}
 	default:
 		first.all = true
@@ -149,7 +166,6 @@ func (c *Cells) affected(i int, old, v Value) map[Cell]bool {
 			}
 		}
 	}
-	out := map[Cell]bool{}
 	for _, slot := range c.plan.outputs {
 		s := sets[slot]
 		if s == nil {
@@ -166,11 +182,6 @@ func (c *Cells) affected(i int, old, v Value) map[Cell]bool {
 	return out
 }
 
-// add marks the cells that hold world X/Z x0..x1 and z0..z1, inclusive.
-func (c *Cells) add(cells map[Cell]bool, x0, z0, x1, z1 int32) {
-	c.mark(cells, floorDiv(int64(x0), c.size), floorDiv(int64(z0), c.size), floorDiv(int64(x1), c.size), floorDiv(int64(z1), c.size))
-}
-
 // mark adds the covered cells from x0,z0 to x1,z1, inclusive.
 func (c *Cells) mark(cells map[Cell]bool, x0, z0, x1, z1 int64) {
 	x0, z0 = max(x0, int64(c.min.X)), max(z0, int64(c.min.Z))
@@ -182,18 +193,32 @@ func (c *Cells) mark(cells map[Cell]bool, x0, z0, x1, z1 int64) {
 	}
 }
 
-// windows grows the cell by what each step must cover for its consumers.
-func (c *Cells) windows(cell Cell) []Box {
+// eval grows the cell by what each step must cover for its consumers.
+func (c *Cells) eval(ctx context.Context, cell Cell) ([]Value, error) {
 	clamp := func(v int64) int32 { return int32(max(math.MinInt32, min(math.MaxInt32, v))) }
 	x, z := int64(cell.X)*c.size, int64(cell.Z)*c.size
-	w := make([]Box, len(c.need))
-	for i, g := range c.need {
-		w[i] = Box{
+	window := func(g int64) Box {
+		return Box{
 			Min: [3]int32{clamp(x - g), math.MinInt32, clamp(z - g)},
 			Max: [3]int32{clamp(x + c.size + g), math.MaxInt32, clamp(z + c.size + g)},
 		}
 	}
-	return w
+	w := make([]Box, len(c.need))
+	for i, g := range c.need {
+		w[i] = window(g)
+	}
+	out, err := c.plan.eval(ctx, c.seed, c.consts, w)
+	if err != nil {
+		return nil, err
+	}
+	// A step may feed a neighbour-aware op and also be an output. Only
+	// the op needs the extra points. Each output point belongs to one cell.
+	for i, slot := range c.plan.outputs {
+		if c.need[slot] > 0 {
+			out[i] = clip(out[i], window(0))
+		}
+	}
+	return out, nil
 }
 
 // Update evaluates the dirty cells on workers goroutines, or one per CPU
@@ -234,7 +259,7 @@ func (c *Cells) Update(ctx context.Context, workers int, first ...Cell) ([]Cell,
 				if i >= len(todo) {
 					return
 				}
-				v, err := c.plan.eval(run, c.seed, c.consts, c.windows(todo[i]))
+				v, err := c.eval(run, todo[i])
 				if err != nil {
 					once.Do(func() {
 						fail = fmt.Errorf("cell %d,%d: %w", todo[i].X, todo[i].Z, err)

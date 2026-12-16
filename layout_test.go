@@ -93,6 +93,22 @@ func layoutErr(l Layout) string {
 	return err.Error()
 }
 
+func TestCompileLayoutChecksForwardSubgraphReferences(t *testing.T) {
+	outer := Subgraph{Name: "outer", Nodes: []Call{{ID: "nested", Op: "inner"}}, Output: "nested"}
+	for _, tc := range []struct {
+		inner Subgraph
+		want  string
+	}{
+		{Subgraph{Name: "inner", Output: "missing"}, `subgraph "inner": missing output "missing"`},
+		{Subgraph{Name: "inner", Output: "a", Nodes: []Call{{ID: "a"}, {ID: "a"}}}, `duplicate node "outer/nested/a"`},
+	} {
+		l := Layout{Subgraphs: []Subgraph{outer, tc.inner}, Nodes: []Call{{ID: "root", Op: "outer"}}, Outputs: []string{"root"}}
+		if got := layoutErr(l); got != tc.want {
+			t.Errorf("got %q, want %q", got, tc.want)
+		}
+	}
+}
+
 func TestCompileLayoutNamesNodes(t *testing.T) {
 	ops := []Op{Scatter, Thin, Exclude, Place("pines", "pine")}
 	num := Value{Type: Scalar, Scalar: 1}
