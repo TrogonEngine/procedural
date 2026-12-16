@@ -2,7 +2,7 @@
 
 Generate data from graphs of small functions. The same seed gives the same result for a whole map or one chunk, whatever the order. [Trogon Worlds](https://github.com/TrogonEngine/worlds) builds terrain with it.
 
-[Guide](https://trogonengine.github.io/guide/#procedural) · [All modules](https://trogonengine.github.io/#modules) · [Changelog](CHANGELOG.md)
+[Documentation](https://trogonengine.github.io/docs/procedural/) · [All modules](https://trogonengine.github.io/docs/#modules) · [Changelog](CHANGELOG.md)
 
 ## Install
 
