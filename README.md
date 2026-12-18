@@ -8,6 +8,10 @@ Generate integer fields on an X/Z grid. [Trogon Worlds](https://github.com/Trogo
 
 [Regenerate by cell](cells_test.go) with `Plan.Cells`. Each cell is evaluated on its own, with every call seeing the cell grown by the `Reach` its consumers declare, so worker count and cell order cannot change the result. `Set` replaces a constant and dirties only the cells it reaches; `Update` evaluates them in parallel and keeps the previous result whole if it fails or is cancelled.
 
+[Trace a placement](trace_test.go) with `Plan.Trace(ctx, seed, TraceQuery{Output: "forest", Index: 0, Limit: 256})`. Use `Cells.Trace(ctx, cell, query)` for a cell-local index with pending constants. Replay evaluates only dependencies of the named output. The limit counts node and pin records together (1 to 65536). It does not limit temporary evaluation buffers. Each node records a typed `Value.Hash()`, and the selected path records the point before and after each operation. Custom operations that consume spatial inputs can provide `Op.Origin`. Without a known mapping the trace stops at `UnknownAt`.
+
+Use `before.FirstMove(after)` for the same placement at the same index, seed and cell. Confirm identity separately when membership or ordering changes. Use `Cells.Fork()` to stage multiple changes before publishing a successful batch.
+
 Go 1.27.1 · `GOWORK=off CGO_ENABLED=0 go test ./...`
 
 ## Releases

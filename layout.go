@@ -75,6 +75,10 @@ type Op struct {
 	Out   Type
 	Reach int32
 	Eval  func(Context, []Value) (Value, error)
+	// Origin optionally maps a visible output item to its input pin and item
+	// index for tracing. Only queried during replay, after window clipping.
+	// Return -1, -1 when a spatial input cannot be attributed unambiguously.
+	Origin func(output Value, index int, inputs []Value) (pin, item int)
 }
 
 // Call places an op or a subgraph under a stable ID. Inputs name other
@@ -138,6 +142,7 @@ type step struct {
 type Plan struct {
 	steps   []step
 	outputs []int
+	names   []string
 }
 
 type compiler struct {
@@ -205,7 +210,7 @@ func CompileLayout(l Layout) (*Plan, error) {
 	if err != nil {
 		return nil, err
 	}
-	p := &Plan{}
+	p := &Plan{names: slices.Clone(l.Outputs)}
 	for i, id := range l.Outputs {
 		if slices.Contains(l.Outputs[:i], id) {
 			return nil, fmt.Errorf("duplicate output %q", id)
@@ -248,12 +253,9 @@ func (c *compiler) validate(sub *Subgraph) error {
 	for _, p := range sub.In {
 		params[p.Name] = c.add(step{id: sub.Name + "/" + p.Name, out: p.Type})
 	}
-	s, err := c.scope(sub.Name, sub.Nodes, params, []string{sub.Name})
+	s, err := c.subScope(sub.Name, sub, params, nil)
 	if err != nil {
 		return err
-	}
-	if _, ok := params[sub.Output]; !ok && s.calls[sub.Output] == nil {
-		return fmt.Errorf("subgraph %q: missing output %q", sub.Name, sub.Output)
 	}
 	for _, n := range sub.Nodes {
 		if _, err := c.resolve(s, n.ID); err != nil {
@@ -261,6 +263,18 @@ func (c *compiler) validate(sub *Subgraph) error {
 		}
 	}
 	return nil
+}
+
+// A nested call may reach a subgraph before validate visits its definition.
+func (c *compiler) subScope(prefix string, sub *Subgraph, params map[string]int, parents []string) (*scope, error) {
+	s, err := c.scope(prefix, sub.Nodes, params, append(slices.Clone(parents), sub.Name))
+	if err != nil {
+		return nil, err
+	}
+	if _, ok := params[sub.Output]; !ok && s.calls[sub.Output] == nil {
+		return nil, fmt.Errorf("subgraph %q: missing output %q", sub.Name, sub.Output)
+	}
+	return s, nil
 }
 
 func (c *compiler) scope(prefix string, nodes []Call, params map[string]int, subs []string) (*scope, error) {
@@ -339,9 +353,10 @@ func (c *compiler) resolve(s *scope, id string) (int, error) {
 		for i, p := range sub.In {
 			params[p.Name] = ins[i]
 		}
-		// validate has already checked the subgraph's node IDs.
-		inner, _ := c.scope(full, sub.Nodes, params, append(slices.Clone(s.subs), sub.Name))
-		var err error
+		inner, err := c.subScope(full, sub, params, s.subs)
+		if err != nil {
+			return 0, err
+		}
 		if slot, err = c.resolve(inner, sub.Output); err != nil {
 			return 0, err
 		}
