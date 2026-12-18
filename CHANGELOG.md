@@ -1,5 +1,13 @@
 # Changelog
 
+## v0.1.0-alpha.5 - 2026-12-18
+
+### Changed
+
+- Connect Trogon Procedural to the GitHub Pages guides ([#13](https://github.com/TrogonEngine/procedural/pull/13))
+
+[Full comparison](https://github.com/TrogonEngine/procedural/compare/v0.1.0-alpha.4...v0.1.0-alpha.5)
+
 ## v0.1.0-alpha.4 - 2026-12-16
 
 ### Fixed
