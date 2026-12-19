@@ -75,6 +75,10 @@ type Op struct {
 	Out   Type
 	Reach int32
 	Eval  func(Context, []Value) (Value, error)
+	// Origin optionally maps a visible output item to its input pin and item
+	// index for tracing. Only queried during replay, after window clipping.
+	// Return -1, -1 when a spatial input cannot be attributed unambiguously.
+	Origin func(output Value, index int, inputs []Value) (pin, item int)
 }
 
 // Call places an op or a subgraph under a stable ID. Inputs name other
@@ -138,6 +142,7 @@ type step struct {
 type Plan struct {
 	steps   []step
 	outputs []int
+	names   []string
 }
 
 type compiler struct {
@@ -205,7 +210,7 @@ func CompileLayout(l Layout) (*Plan, error) {
 	if err != nil {
 		return nil, err
 	}
-	p := &Plan{}
+	p := &Plan{names: slices.Clone(l.Outputs)}
 	for i, id := range l.Outputs {
 		if slices.Contains(l.Outputs[:i], id) {
 			return nil, fmt.Errorf("duplicate output %q", id)
@@ -225,7 +230,34 @@ func CompileLayout(l Layout) (*Plan, error) {
 			return nil, err
 		}
 	}
-	p.steps = c.steps[:active:active]
+	// A subgraph may ignore a pin. Its arguments still need validation,
+	// but only execute steps the resolved outputs transitively read.
+	used := make([]bool, active)
+	for _, i := range p.outputs {
+		used[i] = true
+	}
+	for i := active - 1; i >= 0; i-- {
+		if used[i] {
+			for _, in := range c.steps[i].inputs {
+				used[in] = true
+			}
+		}
+	}
+	remap := make([]int, active)
+	for i, keep := range used {
+		if !keep {
+			continue
+		}
+		st := c.steps[i]
+		for j, in := range st.inputs {
+			st.inputs[j] = remap[in]
+		}
+		remap[i] = len(p.steps)
+		p.steps = append(p.steps, st)
+	}
+	for i, slot := range p.outputs {
+		p.outputs[i] = remap[slot]
+	}
 	return p, nil
 }
 

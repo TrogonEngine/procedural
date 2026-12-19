@@ -225,6 +225,14 @@ func TestRunSkipsUnusedAndReportsFailures(t *testing.T) {
 		{ID: "empty", Op: "scatter", Inputs: []string{"flat", "n"}},
 		{ID: "still", Op: "scatter", Inputs: []string{"flat", "zero"}},
 	}
+	// The unused argument is valid, but evaluating it would fail the run.
+	first := Subgraph{Name: "first", In: []Pin{{"a", Scalar}, {"b", Scalar}}, Output: "a"}
+	v := run(t, Layout{Ops: ops, Subgraphs: []Subgraph{first},
+		Nodes:   append(nodes, Call{ID: "choose", Op: "first", Inputs: []string{"pass", "fail"}}),
+		Outputs: []string{"choose", "n"}}, 1)
+	if v[0].Scalar != 5 || v[1].Scalar != 5 {
+		t.Fatalf("wrong outputs with an unused argument: %v", v)
+	}
 	for out, want := range map[string]string{
 		"pass":  "",
 		"fail":  `node "fail": stop`,
