@@ -1,8 +1,6 @@
-# Trogon Procedural
+# Fields, layouts and local edits
 
-Generate data from graphs of small functions. The same seed gives the same result for a whole map or one chunk, whatever the order. [Trogon Worlds](https://github.com/TrogonEngine/worlds) builds terrain with it.
-
-[Documentation](https://trogonengine.github.io/docs/procedural/) · [All modules](https://trogonengine.github.io/docs/#modules) · [Changelog](CHANGELOG.md)
+Generate data from graphs of small functions. The same seed gives the same result for a whole map or one chunk, whatever the order. [Trogon Worlds](https://trogonengine.github.io/docs/worlds/) builds terrain with it.
 
 ## Install
 
@@ -72,6 +70,6 @@ GOWORK=off CGO_ENABLED=0 go test ./...
 
 ## Releases and license
 
-Trogon is before 1.0, so a release can change an API or a file format in place. Each module has its own [version](VERSION) and tag. The [SDK](https://github.com/TrogonEngine/trogon) tests updates before it adopts them. See the [release policy](https://github.com/TrogonEngine/trogon/blob/main/docs/versions.md).
+Trogon is before 1.0, so a release can change an API or a file format in place. Each module has its own [version](VERSION) and tag. The [SDK](https://trogonengine.github.io/docs/trogon/) tests updates before it adopts them. See the [release policy](https://trogonengine.github.io/docs/trogon/versions/).
 
 [MIT](LICENSE).
