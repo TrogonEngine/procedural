@@ -59,9 +59,9 @@ func floorDiv(a, b int64) int64 {
 
 // Thin keeps each point with a probability of keep per mille.
 var Thin = Op{
-	Name: "thin",
-	In:   []Pin{{"points", Points}, {"keep", Scalar}},
-	Out:  Points,
+	Name: "thin", Origin: retainedPoint,
+	In:  []Pin{{"points", Points}, {"keep", Scalar}},
+	Out: Points,
 	Eval: func(c Context, in []Value) (Value, error) {
 		keep := in[1].Scalar
 		if keep < 0 || keep > 1000 {
@@ -79,9 +79,9 @@ var Thin = Op{
 
 // Exclude drops the points whose X and Z fall inside the zone.
 var Exclude = Op{
-	Name: "exclude",
-	In:   []Pin{{"points", Points}, {"zone", Bounds}},
-	Out:  Points,
+	Name: "exclude", Origin: retainedPoint,
+	In:  []Pin{{"points", Points}, {"zone", Bounds}},
+	Out: Points,
 	Eval: func(_ Context, in []Value) (Value, error) {
 		b := in[1].Box
 		var pts []Point
@@ -97,9 +97,9 @@ var Exclude = Op{
 // Place returns an op named name that puts asset on every point.
 func Place(name, asset string) Op {
 	return Op{
-		Name: name,
-		In:   []Pin{{"points", Points}},
-		Out:  Instances,
+		Name: name, Origin: retainedPoint,
+		In:  []Pin{{"points", Points}},
+		Out: Instances,
 		Eval: func(_ Context, in []Value) (Value, error) {
 			out := make([]Instance, len(in[0].Points))
 			for i, p := range in[0].Points {
