@@ -23,6 +23,9 @@ func (s Sample) RandomAt(x, z int32, channel uint32) uint64 {
 	return random(s.Seed, s.node, x, z, channel)
 }
 
+// random is the first eight bytes, little-endian, of the SHA-256 of the
+// seed, x, z and channel, little-endian, and then the node ID. Saved worlds
+// and fixtures depend on these exact values.
 func random(seed uint64, node string, x, z int32, channel uint32) uint64 {
 	var b [20]byte
 	binary.LittleEndian.PutUint64(b[:], seed)
@@ -124,7 +127,8 @@ func Compile(nodes []Node, outputs ...string) (*Graph, error) {
 type Region struct{ MinX, MinZ, MaxX, MaxZ int32 }
 
 // Walk streams rows in increasing Z, then X. Output values follow Compile's
-// output order and are reused on the next call. Discard partial results on error.
+// output order and are reused on the next call. Cancelling ctx stops the walk
+// before the next row. Discard partial results on error.
 func (g *Graph) Walk(ctx context.Context, seed uint64, r Region, emit func(x, z int32, values []int64) error) error {
 	if len(g.ops) == 0 || emit == nil {
 		return fmt.Errorf("missing graph or output callback")
@@ -138,10 +142,11 @@ func (g *Graph) Walk(ctx context.Context, seed uint64, r Region, emit func(x, z 
 	args := make([]int64, g.arity)
 	out := make([]int64, len(g.outputs))
 	for z := r.MinZ; z < r.MaxZ; z++ {
+		// Once a row: a cancelled walk stops at the end of the row.
+		if err := ctx.Err(); err != nil {
+			return err
+		}
 		for x := r.MinX; x < r.MaxX; x++ {
-			if err := ctx.Err(); err != nil {
-				return err
-			}
 			for i, op := range g.ops {
 				for j, slot := range op.inputs {
 					args[j] = slots[slot]

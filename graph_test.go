@@ -2,9 +2,12 @@ package procedural
 
 import (
 	"context"
+	"crypto/sha256"
+	"encoding/binary"
 	"errors"
 	"math"
 	"slices"
+	"strings"
 	"testing"
 )
 
@@ -74,7 +77,8 @@ func TestStopAndBudget(t *testing.T) {
 			t.Fatal(bad, n)
 		}
 	}
-	if err := g.Walk(ctx, 42, region, emit); !errors.Is(err, context.Canceled) || n != 1 {
+	// The walk stops at the end of the row it was cancelled in.
+	if err := g.Walk(ctx, 42, region, emit); !errors.Is(err, context.Canceled) || n != 2 {
 		t.Fatal(err, n)
 	}
 	stop := errors.New("stop")
@@ -85,8 +89,32 @@ func TestStopAndBudget(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := g.Walk(t.Context(), 42, region, emit); !errors.Is(err, stop) || n != 1 {
+	if err := g.Walk(t.Context(), 42, region, emit); !errors.Is(err, stop) || n != 2 {
 		t.Fatal(err)
+	}
+}
+
+// The random numbers are those of the first hash, for node IDs of any
+// length: saved worlds depend on them.
+func TestRandomIsStable(t *testing.T) {
+	for _, node := range []string{"", "n", "terrain", strings.Repeat("x", 35), strings.Repeat("y", 36), strings.Repeat("z", 200)} {
+		for _, at := range [][3]int32{{0, 0, 0}, {-2, 5, 1}, {math.MinInt32, math.MaxInt32, 7}} {
+			var b [20]byte
+			binary.LittleEndian.PutUint64(b[:], 99)
+			binary.LittleEndian.PutUint32(b[8:], uint32(at[0]))
+			binary.LittleEndian.PutUint32(b[12:], uint32(at[1]))
+			binary.LittleEndian.PutUint32(b[16:], uint32(at[2]))
+			d := sha256.Sum256(append(b[:], node...))
+			if got, want := random(99, node, at[0], at[1], uint32(at[2])), binary.LittleEndian.Uint64(d[:]); got != want {
+				t.Errorf("node of %d bytes at %v: %x, want %x", len(node), at, got, want)
+			}
+		}
+	}
+	if got := (Sample{Seed: 3, node: "terrain"}).RandomAt(-2, 5, 1); got != 0xe00b57a67fa6a676 {
+		t.Errorf("RandomAt changed: %#x", got)
+	}
+	if n := testing.AllocsPerRun(10, func() { random(1, "terrain", 1, 2, 3) }); n != 0 {
+		t.Errorf("random allocates %v times", n)
 	}
 }
 
@@ -94,5 +122,34 @@ func TestGridAndLayoutShareStreams(t *testing.T) {
 	a, b := Sample{Seed: 3, node: "n"}.RandomAt(-2, 5, 1), Context{Seed: 3, node: "n"}.RandomAt(-2, 5, 1)
 	if a != b || a == (Sample{Seed: 3, node: "m"}).RandomAt(-2, 5, 1) {
 		t.Fatal(a, b)
+	}
+}
+
+func BenchmarkRandomAt(b *testing.B) {
+	s := Sample{Seed: 42, node: "terrain"}
+	var sum uint64
+	for i := 0; b.Loop(); i++ {
+		sum += s.RandomAt(int32(i), int32(i>>8), 0)
+	}
+	_ = sum
+}
+
+// BenchmarkWalk is a 64 by 64 region of a node that draws one random
+// number a sample.
+func BenchmarkWalk(b *testing.B) {
+	g, err := Compile([]Node{{ID: "noise", Eval: func(s Sample, _ []int64) (int64, error) {
+		return int64(s.RandomAt(s.X, s.Z, 0) % 1000), nil
+	}}}, "noise")
+	if err != nil {
+		b.Fatal(err)
+	}
+	emit := func(int32, int32, []int64) error { return nil }
+	ctx, cancel := context.WithCancel(b.Context())
+	defer cancel()
+	b.ReportAllocs()
+	for b.Loop() {
+		if err := g.Walk(ctx, 42, Region{0, 0, 64, 64}, emit); err != nil {
+			b.Fatal(err)
+		}
 	}
 }
