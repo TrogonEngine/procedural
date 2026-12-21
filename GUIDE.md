@@ -16,6 +16,16 @@ Needs Go 1.27 or later.
 | Place objects with typed operations and subgraphs | [`CompileLayout`](layout.go) | `Plan.Run` returns values in `Layout.Outputs` order |
 | Rebuild a layout after local edits | [`Plan.Cells`](cells.go) on a compiled layout | `Cells.Update` returns the cells it evaluated |
 
+## Sample a height field
+
+Run this [example](example_test.go) from the repository root with Go 1.27 or later.
+
+```sh
+go test -v -run '^ExampleGraph_Walk$' .
+```
+
+The graph evaluates `2*x + z` on a 2 × 2 grid. It visits cells in row order and returns heights of −2, 0, −1 and 1.
+
 ## Fields on a grid
 
 This [example](example_test.go) computes `2*x + z`. A region includes its minimum and excludes its maximum. X increases within each row, then Z advances to the next row. The four heights are `-2, 0, -1, 1`.
