@@ -3,6 +3,7 @@ package procedural
 import (
 	"context"
 	"fmt"
+	"maps"
 	"math"
 	"runtime"
 	"slices"
@@ -35,6 +36,7 @@ type Cells struct {
 	min, max Cell
 	consts   []Value
 	need     []int64
+	global   []bool
 	done     map[Cell][]Value
 	dirty    map[Cell]bool
 }
@@ -55,6 +57,7 @@ func (p *Plan) Cells(seed uint64, size int32, region Box) (*Cells, error) {
 		max:    Cell{int32(floorDiv(int64(region.Max[0])-1, s)), int32(floorDiv(int64(region.Max[2])-1, s))},
 		consts: make([]Value, len(p.steps)),
 		need:   make([]int64, len(p.steps)),
+		global: make([]bool, len(p.steps)),
 		done:   map[Cell][]Value{},
 		dirty:  map[Cell]bool{},
 	}
@@ -63,6 +66,9 @@ func (p *Plan) Cells(seed uint64, size int32, region Box) (*Cells, error) {
 	depth := uint64(int64(c.max.Z) - int64(c.min.Z) + 1)
 	if n := width * depth; n > maxCells {
 		return nil, fmt.Errorf("%d cells, more than %d", n, maxCells)
+	}
+	for _, slot := range p.outputs {
+		c.global[slot] = !spatial(p.steps[slot].out)
 	}
 	for i := len(p.steps) - 1; i >= 0; i-- {
 		st := p.steps[i]
@@ -74,6 +80,7 @@ func (p *Plan) Cells(seed uint64, size int32, region Box) (*Cells, error) {
 			if spatial(p.steps[in].out) && !spatial(st.out) {
 				return nil, fmt.Errorf("node %q: cells cannot split %s into %s", st.id, p.steps[in].out, st.out)
 			}
+			c.global[in] = c.global[in] || c.global[i] || !spatial(st.out)
 			c.need[in] = max(c.need[in], min(c.need[i]+int64(st.op.Reach), math.MaxInt32))
 		}
 	}
@@ -82,6 +89,16 @@ func (p *Plan) Cells(seed uint64, size int32, region Box) (*Cells, error) {
 }
 
 func spatial(t Type) bool { return t == Points || t == Instances }
+
+// Fork stages edits independently. Completed values and the compiled plan
+// remain read-only and shared, while both copies own their scheduling state.
+func (c *Cells) Fork() *Cells {
+	next := *c
+	next.consts = slices.Clone(c.consts)
+	next.dirty = maps.Clone(c.dirty)
+	next.done = maps.Clone(c.done)
+	return &next
+}
 
 // Set replaces the value of a constant, named by its full path, and marks
 // dirty the cells whose outputs it can change. Cells keeps v: do not modify
@@ -101,82 +118,31 @@ func (c *Cells) Set(id string, v Value) error {
 	return nil
 }
 
-// affected follows an edit of step i down to the outputs. Bounds, points
-// and instances dirty the cells they touch, grown by each consumer's
-// reach; anything that flows into a scalar or bounds dirties every cell.
+// Expand the actual edit by the same accumulated reach used to evaluate
+// each window. Rounding after every edge can dirty a whole ring of cells
+// even for an edit at the centre of one cell.
 func (c *Cells) affected(i int, old, v Value) map[Cell]bool {
-	type area struct {
-		all   bool
-		cells map[Cell]bool
-	}
-	sets := make([]*area, len(c.plan.steps))
-	first := &area{cells: map[Cell]bool{}}
 	out := map[Cell]bool{}
+	if c.global[i] || v.Type == Scalar {
+		c.mark(out, math.MinInt64, math.MinInt64, math.MaxInt64, math.MaxInt64)
+		return out
+	}
+	r := c.need[i]
 	add := func(x0, z0, x1, z1 int32) {
-		x, z := floorDiv(int64(x0), c.size), floorDiv(int64(z0), c.size)
-		u, v := floorDiv(int64(x1), c.size), floorDiv(int64(z1), c.size)
-		if x <= int64(c.max.X) && u >= int64(c.min.X) && z <= int64(c.max.Z) && v >= int64(c.min.Z) {
-			c.mark(first.cells, x, z, u, v)
-			return
-		}
-		// Edits outside the grid have no cell to propagate from. Mark
-		// the edge cells whose input windows include the edit directly.
-		r := c.need[i]
 		c.mark(out, floorDiv(int64(x0)-r, c.size), floorDiv(int64(z0)-r, c.size),
 			floorDiv(int64(x1)+r, c.size), floorDiv(int64(z1)+r, c.size))
 	}
-	switch v.Type {
-	case Bounds:
-		for _, b := range []Box{old.Box, v.Box} {
+	for _, src := range []Value{old, v} {
+		if src.Type == Bounds {
+			b := src.Box
 			if b.Min[0] < b.Max[0] && b.Min[2] < b.Max[2] {
 				add(b.Min[0], b.Min[2], b.Max[0]-1, b.Max[2]-1)
 			}
-		}
-	case Points:
-		for _, p := range slices.Concat(old.Points, v.Points) {
-			add(p.X, p.Z, p.X, p.Z)
-		}
-	case Instances:
-		for _, p := range slices.Concat(old.Instances, v.Instances) {
-			add(p.X, p.Z, p.X, p.Z)
-		}
-	default:
-		first.all = true
-	}
-	sets[i] = first
-	for j := i + 1; j < len(c.plan.steps); j++ {
-		st := c.plan.steps[j]
-		for _, in := range st.inputs {
-			from := sets[in]
-			if from == nil {
-				continue
-			}
-			if sets[j] == nil {
-				sets[j] = &area{cells: map[Cell]bool{}}
-			}
-			to := sets[j]
-			if to.all || from.all || !spatial(st.out) {
-				to.all = true
-				continue
-			}
-			k := (int64(st.op.Reach) + c.size - 1) / c.size
-			for cell := range from.cells {
-				x, z := int64(cell.X), int64(cell.Z)
-				c.mark(to.cells, x-k, z-k, x+k, z+k)
-			}
-		}
-	}
-	for _, slot := range c.plan.outputs {
-		s := sets[slot]
-		if s == nil {
 			continue
 		}
-		if s.all || !spatial(c.plan.steps[slot].out) {
-			c.mark(out, math.MinInt64, math.MinInt64, math.MaxInt64, math.MaxInt64)
-			return out
-		}
-		for cell := range s.cells {
-			out[cell] = true
+		for j := 0; j < itemCount(src); j++ {
+			p := atPoint(src, j)
+			add(p.X, p.Z, p.X, p.Z)
 		}
 	}
 	return out
@@ -193,8 +159,8 @@ func (c *Cells) mark(cells map[Cell]bool, x0, z0, x1, z1 int64) {
 	}
 }
 
-// eval grows the cell by what each step must cover for its consumers.
-func (c *Cells) eval(ctx context.Context, cell Cell) ([]Value, error) {
+// windows grows the cell by what each step must cover for its consumers.
+func (c *Cells) windows(cell Cell) ([]Box, Box) {
 	clamp := func(v int64) int32 { return int32(max(math.MinInt32, min(math.MaxInt32, v))) }
 	x, z := int64(cell.X)*c.size, int64(cell.Z)*c.size
 	window := func(g int64) Box {
@@ -207,6 +173,11 @@ func (c *Cells) eval(ctx context.Context, cell Cell) ([]Value, error) {
 	for i, g := range c.need {
 		w[i] = window(g)
 	}
+	return w, window(0)
+}
+
+func (c *Cells) eval(ctx context.Context, cell Cell) ([]Value, error) {
+	w, own := c.windows(cell)
 	out, err := c.plan.eval(ctx, c.seed, c.consts, w)
 	if err != nil {
 		return nil, err
@@ -215,7 +186,7 @@ func (c *Cells) eval(ctx context.Context, cell Cell) ([]Value, error) {
 	// the op needs the extra points. Each output point belongs to one cell.
 	for i, slot := range c.plan.outputs {
 		if c.need[slot] > 0 {
-			out[i] = clip(out[i], window(0))
+			out[i] = clip(out[i], own)
 		}
 	}
 	return out, nil
