@@ -1,5 +1,16 @@
 # Changelog
 
+## v0.1.0 - 2026-12-21
+
+### Changed
+
+- Check for cancellation once per row in Walk ([#15](https://github.com/TrogonEngine/procedural/pull/15))
+- Bound procedural cell updates and evaluate layout dependencies by reach ([#11](https://github.com/TrogonEngine/procedural/pull/11))
+- Trace procedural layouts and bound incremental cell evaluation ([#12](https://github.com/TrogonEngine/procedural/pull/12))
+- Connect Trogon Procedural to the GitHub Pages guides ([#13](https://github.com/TrogonEngine/procedural/pull/13))
+
+[Full comparison](https://github.com/TrogonEngine/procedural/compare/v0.1.0-alpha.4...v0.1.0)
+
 ## v0.1.0-alpha.4 - 2026-12-16
 
 ### Fixed
