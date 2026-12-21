@@ -1,6 +1,6 @@
 # Changelog
 
-## v0.1.0-alpha.5 - 2026-12-21
+## v0.1.0 - 2026-12-21
 
 ### Changed
 
@@ -9,7 +9,7 @@
 - Trace procedural layouts and bound incremental cell evaluation ([#12](https://github.com/TrogonEngine/procedural/pull/12))
 - Connect Trogon Procedural to the GitHub Pages guides ([#13](https://github.com/TrogonEngine/procedural/pull/13))
 
-[Full comparison](https://github.com/TrogonEngine/procedural/compare/v0.1.0-alpha.4...v0.1.0-alpha.5)
+[Full comparison](https://github.com/TrogonEngine/procedural/compare/v0.1.0-alpha.4...v0.1.0)
 
 ## v0.1.0-alpha.4 - 2026-12-16
 
