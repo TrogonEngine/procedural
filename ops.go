@@ -33,7 +33,9 @@ var Scatter = Op{
 		if cw, cd := w/step+2, d/step+2; cw > maxPoints || cw*cd > maxPoints {
 			return Value{}, fmt.Errorf("empty or oversized area")
 		}
-		var pts []Point
+		// On average one point falls in each step by step square. The sides
+		// fit in 32 bits, so their product fits in 64.
+		pts := make([]Point, 0, uint64(w)*uint64(d)/uint64(step*step))
 		for cz := floorDiv(int64(b.Min[2]), step); cz*step < int64(b.Max[2]); cz++ {
 			for cx := floorDiv(int64(b.Min[0]), step); cx*step < int64(b.Max[0]); cx++ {
 				r := c.RandomAt(int32(cx), int32(cz), 0)
@@ -45,8 +47,16 @@ var Scatter = Op{
 				pts = append(pts, Point{X: int32(x), Y: b.Min[1], Z: int32(z), Yaw: yaw})
 			}
 		}
-		return Value{Type: Points, Points: pts}, nil
+		return pointsValue(pts), nil
 	},
+}
+
+// pointsValue keeps an empty result nil, whatever was reserved for it.
+func pointsValue(pts []Point) Value {
+	if len(pts) == 0 {
+		pts = nil
+	}
+	return Value{Type: Points, Points: pts}
 }
 
 func floorDiv(a, b int64) int64 {
@@ -67,13 +77,17 @@ var Thin = Op{
 		if keep < 0 || keep > 1000 {
 			return Value{}, fmt.Errorf("keep %d outside 0..1000", keep)
 		}
-		var pts []Point
+		// Reserve the expected share and a little for luck, not the whole
+		// input: the result may be kept for long.
+		n := len(in[0].Points)
+		want := int(int64(n) * keep / 1000)
+		pts := make([]Point, 0, min(n, want+want/16+8))
 		for _, p := range in[0].Points {
 			if int64(c.RandomAt(p.X, p.Z, 0)%1000) < keep {
 				pts = append(pts, p)
 			}
 		}
-		return Value{Type: Points, Points: pts}, nil
+		return pointsValue(pts), nil
 	},
 }
 
@@ -84,13 +98,19 @@ var Exclude = Op{
 	Out: Points,
 	Eval: func(_ Context, in []Value) (Value, error) {
 		b := in[1].Box
-		var pts []Point
+		n := 0
+		for _, p := range in[0].Points {
+			if !inside(p.X, p.Z, b) {
+				n++
+			}
+		}
+		pts := make([]Point, 0, n)
 		for _, p := range in[0].Points {
 			if !inside(p.X, p.Z, b) {
 				pts = append(pts, p)
 			}
 		}
-		return Value{Type: Points, Points: pts}, nil
+		return pointsValue(pts), nil
 	},
 }
 
