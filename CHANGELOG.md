@@ -1,5 +1,17 @@
 # Changelog
 
+## v0.1.2 - 2026-12-23
+
+### Performance
+
+- perf: size plan results up front ([#18](https://github.com/TrogonEngine/procedural/pull/18))
+
+### Changed
+
+- chore: ignore build output, caches and local settings ([#19](https://github.com/TrogonEngine/procedural/pull/19))
+
+[Full comparison](https://github.com/TrogonEngine/procedural/compare/v0.1.1...v0.1.2)
+
 ## v0.1.1 - 2026-12-21
 
 ### Fixed
