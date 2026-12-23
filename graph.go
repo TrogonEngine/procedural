@@ -27,15 +27,25 @@ func (s Sample) RandomAt(x, z int32, channel uint32) uint64 {
 // seed, x, z and channel, little-endian, and then the node ID. Saved worlds
 // and fixtures depend on these exact values.
 func random(seed uint64, node string, x, z int32, channel uint32) uint64 {
-	var b [20]byte
+	const head = 20
+	var b [head + 108]byte
 	binary.LittleEndian.PutUint64(b[:], seed)
 	binary.LittleEndian.PutUint32(b[8:], uint32(x))
 	binary.LittleEndian.PutUint32(b[12:], uint32(z))
 	binary.LittleEndian.PutUint32(b[16:], channel)
+	if n := copy(b[head:], node); n == len(node) {
+		digest := sha256.Sum256(b[:head+n])
+		return binary.LittleEndian.Uint64(digest[:])
+	}
 	h := sha256.New()
-	h.Write(b[:])
-	h.Write([]byte(node))
-	var digest [32]byte
+	h.Write(b[:head])
+	// Converting a long ID to bytes in one go would allocate.
+	for len(node) > 0 {
+		n := copy(b[:], node)
+		h.Write(b[:n])
+		node = node[n:]
+	}
+	var digest [sha256.Size]byte
 	return binary.LittleEndian.Uint64(h.Sum(digest[:0]))
 }
 

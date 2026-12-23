@@ -282,7 +282,21 @@ func (c *Cells) Result() []Value {
 	for cell := range c.done {
 		cells[cell] = true
 	}
-	for _, cell := range c.sorted(cells) {
+	order := c.sorted(cells)
+	for i := range out {
+		points, instances := 0, 0
+		for _, cell := range order {
+			points += len(c.done[cell][i].Points)
+			instances += len(c.done[cell][i].Instances)
+		}
+		switch out[i].Type {
+		case Points:
+			out[i].Points = slices.Grow(out[i].Points, points)
+		case Instances:
+			out[i].Instances = slices.Grow(out[i].Instances, instances)
+		}
+	}
+	for _, cell := range order {
 		for i, v := range c.done[cell] {
 			switch v.Type {
 			case Points:

@@ -460,27 +460,52 @@ func inside(x, z int32, b Box) bool {
 }
 
 // clip drops points and instances outside the window without touching
-// slices that other nodes may share.
+// slices that other nodes may share. It counts first, to allocate once, and
+// then copies only from the stretch that holds the kept items.
 func clip(v Value, w Box) Value {
 	switch v.Type {
 	case Points:
-		if !slices.ContainsFunc(v.Points, func(p Point) bool { return !inside(p.X, p.Z, w) }) {
+		n, first := 0, 0
+		for i, p := range v.Points {
+			if inside(p.X, p.Z, w) {
+				if n == 0 {
+					first = i
+				}
+				n++
+			}
+		}
+		if n == len(v.Points) {
 			return v
 		}
 		var keep []Point
-		for _, p := range v.Points {
-			if inside(p.X, p.Z, w) {
+		if n > 0 {
+			keep = make([]Point, 0, n)
+		}
+		for i := first; len(keep) < n; i++ {
+			if p := v.Points[i]; inside(p.X, p.Z, w) {
 				keep = append(keep, p)
 			}
 		}
 		v.Points = keep
 	case Instances:
-		if !slices.ContainsFunc(v.Instances, func(p Instance) bool { return !inside(p.X, p.Z, w) }) {
+		n, first := 0, 0
+		for i, p := range v.Instances {
+			if inside(p.X, p.Z, w) {
+				if n == 0 {
+					first = i
+				}
+				n++
+			}
+		}
+		if n == len(v.Instances) {
 			return v
 		}
 		var keep []Instance
-		for _, p := range v.Instances {
-			if inside(p.X, p.Z, w) {
+		if n > 0 {
+			keep = make([]Instance, 0, n)
+		}
+		for i := first; len(keep) < n; i++ {
+			if p := v.Instances[i]; inside(p.X, p.Z, w) {
 				keep = append(keep, p)
 			}
 		}
